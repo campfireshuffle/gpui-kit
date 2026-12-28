@@ -26,7 +26,7 @@ maturity: [experimental, platform-dependent]
 cargo run -p webview
 ```
 
-[完整示例](https://github.com/longbridge/gpui-kit/blob/main/examples/webview/src/main.rs)是可运行的起点：它在 `open_window` 回调中创建原生子视图，把它包装为 `Entity<WebView>`，再放在地址输入框下方渲染。在输入框按 Enter 会调用 `load_url`；示例还包含返回上一页的处理函数。从仓库根目录运行上面的命令。其他应用请参照[示例的依赖配置](https://github.com/longbridge/gpui-kit/blob/main/examples/webview/Cargo.toml)：这条集成路径直接依赖 `gpui-kit`、`gpui-webview` 和 `wry`。
+[完整示例](https://github.com/longbridge/gpui-kit/blob/main/examples/webview/src/main.rs)是可运行的起点：它在 `open_window` 回调中创建原生子视图，把它包装为 `Entity<WebView>`，再放在地址输入框下方渲染。在输入框按 Enter 会调用 `load_url`；示例还包含返回上一页的处理函数。从仓库根目录运行上面的命令。其他应用请参照[示例的依赖配置](https://github.com/longbridge/gpui-kit/blob/main/examples/webview/Cargo.toml)：这条集成路径直接依赖 `gpui-kit`、`gpui-webview` 和 `wry`。不想单独依赖 Wry 的应用可以使用 `gpui_webview::wry`，两者是同一个版本。
 
 ```rust
 use gpui_kit::*;
@@ -59,6 +59,8 @@ gpui-webview = { version = "{{gpui_kit_version}}", features = ["gpui-fast"] }
 启用 `gpui-fast` 后，macOS 上的 `WebView::new()` 会自动把 WKWebView 注册到窗口合成树。Linux 上，`WebView::build()` 会把视图建在合成 surface 中，即一个 X11 子窗口，GPUI 会把位于其上方的浮层区域从中挖空。这样延后绘制的 GPUI 浮层就能显示在网页上方。Windows 在两个后端下都保留原生子视图的行为。
 
 在 gpui-pre 下，原生视图与 Windows 一样直接挂在窗口上，会遮住其 bounds 内的 GPUI 内容，包括 popover、dialog、menu 和 tooltip。原生视图也无法被裁剪：容器只裁掉一部分时（例如位于滚动区域中），它仍保持完整的 bounds，溢出到容器外，盖住相邻的界面；只有完全移出可视区或被应用隐藏时才会隐藏。GPUI Fast 无法创建合成 surface 时也是如此。
+
+在 macOS 上，`WebView::snapshot(callback)` 会为页面当前显示的内容生成一张图片。使用 gpui-pre 的应用可以在浮层打开期间隐藏页面，并在原位置绘制这张图片，让浮层显示在上方。生成图片时页面必须可见；显示图片期间，页面画面是静止的。
 
 在 Linux 上，GPUI Fast 会把阴影和半透明内容（例如 dialog 的遮罩）画进网页上方的透明窗口，由窗口合成器叠加到网页上；XWayland 下始终有合成器。在没有窗口合成器的 X11 桌面上，浮层改为从网页中挖空，网页上方的阴影不会绘制。Hyprland 会把置顶窗口画在所有窗口之上，因此在置顶窗口（Omarchy 的弹出窗口）中，浮层仍会显示，但网页上方没有阴影和遮罩压暗。
 
