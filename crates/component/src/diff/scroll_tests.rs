@@ -514,3 +514,39 @@ fn text_size_and_font_family_replace_the_theme_monospace_font(cx: &mut TestAppCo
     let height = first_row_height(&state, cx);
     assert!((height - px(48.)).abs() < px(1.), "{height:?}");
 }
+
+#[gpui::test]
+fn rows_tell_what_they_show_and_can_be_scrolled_to(cx: &mut TestAppContext) {
+    let (state, cx) = long_patch(cx);
+    let rows = |cx: &mut VisualTestContext| {
+        draw(cx);
+        cx.update(|_, cx| state.read(cx).visible_rows().unwrap())
+    };
+    let first = rows(cx);
+    assert_eq!(first.start, 0.);
+    assert!(first.end > 2. && first.end < 50., "{first:?}");
+
+    cx.update(|_, cx| state.update(cx, |state, cx| state.scroll_to_row(100.5, cx)));
+    let middle = rows(cx);
+    assert!((middle.start - 100.5).abs() < 0.1, "{middle:?}");
+    assert!(middle.end > middle.start + 2., "{middle:?}");
+
+    cx.update(|_, cx| {
+        let state = state.read(cx);
+        let rows: Vec<_> = (0..state.row_count())
+            .filter_map(|ix| state.row(ix))
+            .collect();
+        assert_eq!(rows.len(), state.row_count());
+        let olds = rows.iter().filter_map(|row| row.original);
+        assert_eq!(olds.collect::<Vec<_>>(), (1..=LINES).collect::<Vec<_>>());
+        let news = rows.iter().filter_map(|row| row.modified);
+        assert_eq!(news.collect::<Vec<_>>(), (1..=LINES).collect::<Vec<_>>());
+        assert!(state.row(state.row_count()).is_none());
+    });
+
+    // The end of the patch stays at the end of the viewport.
+    let count = cx.update(|_, cx| state.read(cx).row_count()) as f32;
+    cx.update(|_, cx| state.update(cx, |state, cx| state.scroll_to_row(count, cx)));
+    let last = rows(cx);
+    assert!((last.end - count).abs() < 0.1, "{last:?}");
+}
