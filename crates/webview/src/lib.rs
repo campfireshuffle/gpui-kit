@@ -149,6 +149,11 @@ impl WebView {
         #[cfg(target_os = "macos")]
         let _page_clicks =
             macos::forward_mouse_down(&webview, focus_handle.clone(), forward_input, window, cx);
+        // Composition places the page itself.
+        #[cfg(target_os = "macos")]
+        if forward_input {
+            macos::attach_above_content(&webview);
+        }
         let webview = Rc::new(webview);
         // Focus moved from code, or to a GPUI view above the page, does not move the
         // first responder; without this, typing would keep going to the page.
@@ -246,6 +251,12 @@ impl WebView {
         self.clip
             .clear(&self.webview)
             .map_err(|error| wry::Error::Io(std::io::Error::other(error)))?;
+        #[cfg(target_os = "macos")]
+        {
+            macos::set_bounds(&self.webview, bounds);
+            Ok(())
+        }
+        #[cfg(not(target_os = "macos"))]
         self.webview.set_bounds(bounds)
     }
 

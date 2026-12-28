@@ -8,9 +8,50 @@ use gpui::{
     point, px,
 };
 use objc2::{MainThreadMarker, rc::Retained, runtime::AnyObject, runtime::Sel};
-use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSView};
-use objc2_foundation::NSObjectProtocol as _;
+use objc2_app_kit::{
+    NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSView, NSWindowOrderingMode,
+};
+use objc2_foundation::{NSObjectProtocol as _, NSPoint, NSRect, NSSize};
 use wry::WebViewExtMacOS as _;
+
+/// Attach the page to the window's frame view, directly above the content view.
+///
+/// Assistive technology is told only of GPUI's own elements inside the content view, so a page
+/// in there is missing from the accessibility tree. The window's title bar stays above the page.
+pub(crate) fn attach_above_content(webview: &wry::WebView) {
+    let page = webview.webview();
+    let Some(content) = page.window().and_then(|window| window.contentView()) else {
+        return;
+    };
+    // SAFETY: runs on the main thread; the window owns both views.
+    if let Some(frame) = unsafe { content.superview() } {
+        frame.addSubview_positioned_relativeTo(&page, NSWindowOrderingMode::Above, Some(&content));
+    }
+}
+
+/// Place the page at bounds relative to the window's content view, whichever view it is in.
+pub(crate) fn set_bounds(webview: &wry::WebView, bounds: wry::Rect) {
+    let page = webview.webview();
+    let Some(window) = page.window() else { return };
+    let Some(content) = window.contentView() else {
+        return;
+    };
+    let scale = window.backingScaleFactor();
+    let position = bounds.position.to_logical::<f64>(scale);
+    let size = bounds.size.to_logical::<f64>(scale);
+    let y = if content.isFlipped() {
+        position.y
+    } else {
+        content.bounds().size.height - position.y - size.height
+    };
+    let rect = NSRect::new(
+        NSPoint::new(position.x, y),
+        NSSize::new(size.width, size.height),
+    );
+    // SAFETY: runs on the main thread; both views are in the same window.
+    let parent = unsafe { page.superview() };
+    page.setFrame(content.convertRect_toView(rect, parent.as_deref()));
+}
 
 /// Watches clicks on the page, which AppKit sends straight to WebKit and never to GPUI.
 /// Dropping the value stops watching.
@@ -105,12 +146,9 @@ fn page_input(
     let location = event.locationInWindow();
     if down {
         // SAFETY: runs on the main thread; the content view's superview is the window's frame
-        // view.
-        let frame = unsafe { content.superview() };
-        let in_frame = frame.map_or(location, |frame| {
-            frame.convertPoint_fromView(location, None)
-        });
-        if !content.hitTest(in_frame)?.isDescendantOf(page) {
+        // view, which holds the page too. It has no superview, so it takes window coordinates.
+        let frame = unsafe { content.superview() }?;
+        if !frame.hitTest(location)?.isDescendantOf(page) {
             return None;
         }
         if !forward_input {
