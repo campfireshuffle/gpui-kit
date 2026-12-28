@@ -1,17 +1,24 @@
 //! AppKit calls that do not depend on window composition.
 
-use std::{cell::Cell, ptr::NonNull};
+use std::{cell::Cell, ptr::NonNull, sync::Arc};
 
+use anyhow::{Context as _, Result, anyhow};
 use block2::RcBlock;
 use gpui::{
-    App, FocusHandle, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, Window,
-    point, px,
+    App, FocusHandle, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput,
+    RenderImage, Window, point, px,
 };
 use objc2::{MainThreadMarker, rc::Retained, runtime::AnyObject, runtime::Sel};
 use objc2_app_kit::{
-    NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSView, NSWindowOrderingMode,
+    NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSImage, NSView, NSWindowOrderingMode,
 };
-use objc2_foundation::{NSObjectProtocol as _, NSPoint, NSRect, NSSize};
+use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_core_graphics::{
+    CGBitmapContextCreate, CGColorSpace, CGContext, CGImage, CGImageAlphaInfo,
+    CGImageByteOrderInfo, kCGColorSpaceSRGB,
+};
+use objc2_foundation::{NSError, NSObjectProtocol as _, NSPoint, NSRect, NSSize};
+use objc2_web_kit::WKSnapshotConfiguration;
 use wry::WebViewExtMacOS as _;
 
 /// Attach the page to the window's frame view, directly above the content view.
@@ -244,4 +251,67 @@ pub(crate) fn set_theme(webview: &wry::WebView, theme: wry::Theme) {
     };
     let appearance = name.and_then(NSAppearance::appearanceNamed);
     webview.webview().setAppearance(appearance.as_deref());
+}
+
+/// Take a picture of what the page shows now.
+pub(crate) fn snapshot(
+    webview: &wry::WebView,
+    callback: impl FnOnce(Result<Arc<RenderImage>>) + 'static,
+) -> Result<()> {
+    let mtm = MainThreadMarker::new().context("not on the main thread")?;
+    let callback = Cell::new(Some(callback));
+    let done = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
+        // SAFETY: WebKit passes a valid image or a valid error, or null for either.
+        let (image, error) = unsafe { (image.as_ref(), error.as_ref()) };
+        let picture = match (image, error) {
+            (Some(image), _) => render_image(image),
+            (None, Some(error)) => Err(anyhow!("{}", error.localizedDescription())),
+            (None, None) => Err(anyhow!("WebKit returned no snapshot")),
+        };
+        if let Some(callback) = callback.take() {
+            callback(picture);
+        }
+    });
+    // SAFETY: runs on the main thread, where WebKit also calls `done`.
+    unsafe {
+        let configuration = WKSnapshotConfiguration::new(mtm);
+        // The page is on the screen already. Waiting for its next update would only take longer.
+        configuration.setAfterScreenUpdates(false);
+        webview
+            .webview()
+            .takeSnapshotWithConfiguration_completionHandler(Some(&configuration), &done);
+    }
+    Ok(())
+}
+
+fn render_image(image: &NSImage) -> Result<Arc<RenderImage>> {
+    // SAFETY: a null rect asks for the image's own size.
+    let image =
+        unsafe { image.CGImageForProposedRect_context_hints(std::ptr::null_mut(), None, None) }
+            .context("the snapshot has no pixels")?;
+    let (width, height) = (CGImage::width(Some(&image)), CGImage::height(Some(&image)));
+    let mut pixels = vec![0u8; width * height * 4];
+    // SAFETY: the name is a constant that Core Graphics exports.
+    let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }));
+    // `RenderImage` holds premultiplied BGRA.
+    let format = CGImageByteOrderInfo::Order32Little.0 | CGImageAlphaInfo::PremultipliedFirst.0;
+    // SAFETY: `pixels` has `height` rows of `width * 4` bytes and outlives the context.
+    let context = unsafe {
+        CGBitmapContextCreate(
+            pixels.as_mut_ptr().cast(),
+            width,
+            height,
+            8,
+            width * 4,
+            space.as_deref(),
+            format,
+        )
+    }
+    .context("could not draw the snapshot")?;
+    let bounds = CGRect::new(CGPoint::ZERO, CGSize::new(width as f64, height as f64));
+    CGContext::draw_image(Some(&context), bounds, Some(&image));
+    drop(context);
+    let pixels = image::RgbaImage::from_raw(width as u32, height as u32, pixels)
+        .context("the snapshot has the wrong size")?;
+    Ok(Arc::new(RenderImage::new(vec![image::Frame::new(pixels)])))
 }

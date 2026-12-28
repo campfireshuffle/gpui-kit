@@ -26,7 +26,7 @@ From the repository root:
 cargo run -p webview
 ```
 
-The [complete example](https://github.com/longbridge/gpui-kit/blob/main/examples/webview/src/main.rs) is the runnable starting point. It creates the child view inside the `open_window` callback, wraps it in an `Entity<WebView>`, and renders that Entity below an address input. Enter in the input calls `load_url`; the example also contains a back handler. Run it from the repository root with the command above. For another application, match the dependency versions in [the example manifest](https://github.com/longbridge/gpui-kit/blob/main/examples/webview/Cargo.toml): `gpui-kit`, `gpui-webview`, and `wry` are direct dependencies of this integration.
+The [complete example](https://github.com/longbridge/gpui-kit/blob/main/examples/webview/src/main.rs) is the runnable starting point. It creates the child view inside the `open_window` callback, wraps it in an `Entity<WebView>`, and renders that Entity below an address input. Enter in the input calls `load_url`; the example also contains a back handler. Run it from the repository root with the command above. For another application, match the dependency versions in [the example manifest](https://github.com/longbridge/gpui-kit/blob/main/examples/webview/Cargo.toml): `gpui-kit`, `gpui-webview`, and `wry` are direct dependencies of this integration. `gpui_webview::wry` is the same Wry, for an application that does not list it.
 
 ```rust
 use gpui_kit::*;
@@ -59,6 +59,8 @@ gpui-webview = { version = "{{gpui_kit_version}}", features = ["gpui-fast"] }
 With `gpui-fast` on macOS, `WebView::new()` automatically registers the WKWebView in the window composition tree. On Linux, `WebView::build()` builds the view in a composition surface, an X11 child window that GPUI cuts the overlays above it out of. Deferred GPUI overlays can then render above the page. Windows retains the native child-view behavior on both backends.
 
 On gpui-pre, the native view is attached to the window directly, as on Windows. It covers GPUI content in its bounds, including popovers, dialogs, menus, and tooltips. It cannot be clipped either: when its container clips it only partly, for example in a scrolled region, the native view keeps its full bounds and extends past the container, over the neighboring UI. It is hidden only when it is scrolled out of view entirely or the application hides it. The same applies when GPUI Fast cannot create the composition surface.
+
+On macOS, `WebView::snapshot(callback)` takes a picture of what the page shows. An application on gpui-pre can paint that picture in the page's place and hide the page for as long as an overlay is open, so the overlay renders above it. The page must be visible when the picture is taken, and it stands still while the picture is shown.
 
 On Linux, GPUI Fast draws shadows and translucent content, such as a dialog's backdrop, into a transparent window above the page, which the compositing manager blends over it; XWayland always has one. On an X11 desktop without a compositing manager, overlays are cut out of the page instead, and shadows over the page are not drawn. Hyprland draws a pinned window above all others, so in a pinned window (Omarchy's pop-out) overlays show without the shadows and backdrops over the page.
 

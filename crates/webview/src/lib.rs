@@ -16,6 +16,9 @@ use linux::NativeWebViewSurface;
 
 use std::{cell::Cell, ops::Deref, rc::Rc};
 
+/// The version of Wry that [`WebView::build`] takes its builder from.
+pub use wry;
+
 use wry::Rect;
 
 use gpui::{
@@ -423,6 +426,20 @@ impl WebView {
         #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         let _ = theme;
         Ok(())
+    }
+
+    /// Take a picture of the part of the page that is on the screen, in device pixels.
+    ///
+    /// Without window composition the native view covers GPUI content. Painting this picture
+    /// in the page's place while the page is hidden lets a menu or a dialog render above it.
+    /// WebKit calls `callback` once, on the main thread and outside of any GPUI update. The page
+    /// must be visible until then.
+    #[cfg(target_os = "macos")]
+    pub fn snapshot(
+        &self,
+        callback: impl FnOnce(anyhow::Result<std::sync::Arc<gpui::RenderImage>>) + 'static,
+    ) -> anyhow::Result<()> {
+        macos::snapshot(&self.webview, callback)
     }
 
     /// Zoom the page, where `1.0` is its natural size. The engine scales the page
