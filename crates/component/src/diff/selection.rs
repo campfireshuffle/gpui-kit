@@ -340,9 +340,16 @@ pub(crate) struct CodeText {
     selection: TextSelectionHandle,
     geometry: Rc<RefCell<SelectionGeometry>>,
     styled_text: Option<StyledText>,
+    /// Follows the text where at least so much is free, and takes no room.
+    end: Option<(Pixels, AnyElement)>,
 }
 
 impl CodeText {
+    pub fn end(mut self, end: Option<(Pixels, AnyElement)>) -> Self {
+        self.end = end;
+        self
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         id: ElementId,
@@ -366,6 +373,7 @@ impl CodeText {
             selection,
             geometry,
             styled_text: None,
+            end: None,
         }
     }
 }
@@ -439,6 +447,17 @@ impl Element for CodeText {
             visible: bounds.intersect(&window.content_mask().bounds),
             document: self.document.clone(),
         });
+        let layout = text.layout().clone();
+        self.end = self.end.take().and_then(|(least, mut end)| {
+            let at = layout.position_for_index(self.range.len())?;
+            let free = window.content_mask().bounds.right() - at.x;
+            if free < least {
+                return None;
+            }
+            let height = window.line_height();
+            end.prepaint_as_root(at, gpui::size(free.into(), height.into()), window, cx);
+            Some((least, end))
+        });
     }
     fn paint(
         &mut self,
@@ -459,6 +478,9 @@ impl Element for CodeText {
             window,
             cx,
         );
+        if let Some((_, end)) = &mut self.end {
+            end.paint(window, cx);
+        }
     }
 }
 

@@ -195,6 +195,15 @@ impl DiffAnnotation {
 type FileRenderer = Rc<dyn Fn(&DiffFile, &mut Window, &mut App) -> AnyElement>;
 type AnnotationRenderer = Rc<dyn Fn(&DiffAnnotation, &mut Window, &mut App) -> AnyElement>;
 type MarkerRenderer = Rc<dyn Fn(&DiffGutterMarker, &mut Window, &mut App) -> AnyElement>;
+
+/// What [`Diff::line_end`] shows.
+#[derive(Clone)]
+struct LineEnd {
+    position: DiffLinePosition,
+    least: Pixels,
+    render: Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>,
+}
+
 type RangeHandler = Rc<dyn Fn(&DiffLineRange, &mut Window, &mut App)>;
 type ClickHandler = Rc<dyn Fn(&DiffLinePosition, &ClickEvent, &mut Window, &mut App)>;
 type HoverHandler = Rc<dyn Fn(Option<&DiffLinePosition>, &mut Window, &mut App)>;
@@ -254,6 +263,7 @@ pub struct Diff {
     on_text_hover: Option<TextHoverHandler>,
     on_text_click: Option<TextClickHandler>,
     text_cursor: Option<gpui::CursorStyle>,
+    line_end: Option<LineEnd>,
 }
 
 fn file_renderer<F, E>(render: F) -> FileRenderer
@@ -294,6 +304,7 @@ impl Diff {
             on_text_hover: None,
             on_text_click: None,
             text_cursor: None,
+            line_end: None,
         }
     }
     /// Shows the original and modified line-number lanes. Default is true.
@@ -406,6 +417,21 @@ impl Diff {
         highlights: impl IntoIterator<Item = DiffSpanHighlight>,
     ) -> Self {
         self.span_highlights = Rc::new(SpanHighlights::new(highlights));
+        self
+    }
+    /// Shows an element right after the text of one line, such as who wrote
+    /// it. It takes no room of its own, so no code moves, and it is left out
+    /// where less than `least` is free beside the text.
+    pub fn line_end<F, E>(mut self, position: DiffLinePosition, least: Pixels, render: F) -> Self
+    where
+        F: Fn(&mut Window, &mut App) -> E + 'static,
+        E: IntoElement,
+    {
+        self.line_end = Some(LineEnd {
+            position,
+            least,
+            render: Rc::new(move |window, cx| render(window, cx).into_any_element()),
+        });
         self
     }
     /// Supplies markers for the marker lane, shown once both markers and
@@ -720,6 +746,7 @@ fn render_diff(
         on_line_hover: props.on_line_hover,
         on_text_click: props.on_text_click,
         text_cursor: props.text_cursor,
+        line_end: props.line_end,
         selection: state.selection().clone(),
         selected_lines: state.selected_lines(),
         selected: state.selected_span(),
@@ -1055,6 +1082,7 @@ struct CodePresentation {
     on_line_hover: Option<HoverHandler>,
     on_text_click: Option<TextClickHandler>,
     text_cursor: Option<gpui::CursorStyle>,
+    line_end: Option<LineEnd>,
     selection: gpui_base::TextSelectionHandle,
     selected_lines: Option<DiffLineRange>,
     selected: Option<SelectedLines>,
@@ -2118,6 +2146,12 @@ fn code_line(
     };
     let position = code.position(file, text_side, text_ix);
     let source_line = &document.lines(text_side)[text_ix];
+    let mut line_end = code.line_end.clone().filter(|end| {
+        gutters
+            .iter()
+            .flatten()
+            .any(|(side, ix)| ix.is_some_and(|ix| code.position(file, *side, ix) == end.position))
+    });
     // Wrapped text must be one run to break across the column; unwrapped
     // long lines stay chunked to bound shaping and selection projection.
     let ranges: Vec<_> = if code.soft_wrap {
@@ -2138,6 +2172,8 @@ fn code_line(
             }
         })
         .children(ranges.into_iter().enumerate().map(|(chunk_ix, range)| {
+            let last = range.end == source_line.display().len();
+            let end = if last { line_end.take() } else { None };
             CodeText::new(
                 ("code", chunk_ix).into(),
                 document.clone(),
@@ -2149,6 +2185,7 @@ fn code_line(
                 code.selection.clone(),
                 code.geometry.clone(),
             )
+            .end(end.map(|end| (end.least, (end.render)(window, cx))))
         }));
     let gutters_width = if code.line_number {
         code.gutter_width * gutters.iter().flatten().count() as f32

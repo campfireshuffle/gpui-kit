@@ -1,8 +1,9 @@
 use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
-    AppContext as _, Context, Entity, Focusable as _, IntoElement, Modifiers, ParentElement as _,
-    Pixels, Point, Render, Styled as _, TestAppContext, VisualTestContext, Window, div, point, px,
+    AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
+    Modifiers, ParentElement as _, Pixels, Point, Render, StatefulInteractiveElement as _,
+    Styled as _, TestAppContext, VisualTestContext, Window, div, point, px,
 };
 
 use super::{
@@ -282,4 +283,73 @@ fn a_selected_lines_button_annotates_the_whole_selection(cx: &mut TestAppContext
     }
 
     assert_eq!(*added.borrow(), [selected.clone(), selected]);
+}
+
+struct EndHost {
+    state: Entity<DiffState>,
+    line: usize,
+    least: Pixels,
+    wrap: bool,
+    clicks: Rc<RefCell<usize>>,
+}
+
+impl Render for EndHost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let clicks = self.clicks.clone();
+        let line = DiffLinePosition::new("file.rs", DiffSide::Modified, self.line);
+        div().w(px(600.)).h(px(400.)).child(
+            Diff::new(&self.state)
+                .size_full()
+                .soft_wrap(self.wrap)
+                .line_end(line, self.least, move |_, _| {
+                    let clicks = clicks.clone();
+                    div()
+                        .id("line-end")
+                        .debug_selector(|| "line-end".into())
+                        .w(px(40.))
+                        .h_full()
+                        .on_click(move |_, _, _| *clicks.borrow_mut() += 1)
+                }),
+        )
+    }
+}
+
+#[gpui::test]
+fn line_end_follows_the_text_and_takes_clicks(cx: &mut TestAppContext) {
+    cx.update(crate::init);
+    let state = cx.new(|cx| {
+        DiffState::new(
+            [fixture::modified("file.rs", "one\n", "one\ntwo words\n")],
+            cx,
+        )
+    });
+    let clicks = Rc::new(RefCell::new(0));
+    let (host, cx) = cx.add_window_view(|_, _| EndHost {
+        state: state.clone(),
+        line: 2,
+        least: px(40.),
+        wrap: false,
+        clicks: clicks.clone(),
+    });
+    for wrap in [false, true] {
+        host.update(cx, |host, cx| {
+            host.wrap = wrap;
+            cx.notify();
+        });
+        draw(cx);
+        draw(cx);
+        let end = cx.debug_bounds("line-end").expect("it is shown");
+        assert_eq!(end.size.width, px(40.));
+        cx.simulate_click(end.center(), Modifiers::default());
+    }
+    assert_eq!(*clicks.borrow(), 2);
+    host.update(cx, |host, cx| {
+        host.least = px(600.);
+        cx.notify();
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("line-end").is_none(),
+        "there is too little room"
+    );
 }
