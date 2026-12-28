@@ -1,3 +1,5 @@
+use std::{cell::RefCell, ops::Range, rc::Rc};
+
 use gpui::{
     AppContext as _, Context, Entity, Focusable as _, IntoElement, ParentElement as _, Pixels,
     Render, ScrollDelta, ScrollEvent, Styled as _, TestAppContext, VisualTestContext, Window, div,
@@ -857,4 +859,61 @@ fn rows_tell_what_they_show_and_can_be_scrolled_to(cx: &mut TestAppContext) {
     cx.update(|_, cx| state.update(cx, |state, cx| state.scroll_to_row(count, cx)));
     let last = rows(cx);
     assert!((last.end - count).abs() < 0.1, "{last:?}");
+}
+
+/// Notes in every frame which rows a view beside the diff finds in view.
+struct Watched {
+    state: Entity<DiffState>,
+    width: gpui::Pixels,
+    seen: Rc<RefCell<Vec<Option<Range<f32>>>>>,
+}
+
+impl Render for Watched {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let (state, seen) = (self.state.clone(), self.seen.clone());
+        let watch = gpui::canvas(
+            |_, _, _| {},
+            move |_, _, _, cx| seen.borrow_mut().push(state.read(cx).visible_rows()),
+        );
+        div()
+            .w(self.width)
+            .h(px(200.))
+            .child(Diff::new(&self.state).size_full())
+            .child(watch)
+    }
+}
+
+#[gpui::test]
+fn rows_in_view_are_known_in_the_frame_that_changes_the_width(cx: &mut TestAppContext) {
+    cx.update(crate::init);
+    let text = |word: &str| format!("{word}\n").repeat(LINES);
+    let state = cx.new(|cx| {
+        DiffState::new(
+            [fixture::modified("long.txt", &text("old"), &text("new"))],
+            cx,
+        )
+    });
+    let seen = Rc::<RefCell<Vec<_>>>::default();
+    let (host, cx) = cx.add_window_view({
+        let (state, seen) = (state.clone(), seen.clone());
+        move |_, _| Watched {
+            state,
+            width: px(400.),
+            seen,
+        }
+    });
+    cx.update(|_, cx| state.update(cx, |state, cx| state.scroll_to_row(100., cx)));
+    for _ in 0..3 {
+        draw(cx);
+    }
+    let before = seen.take().pop().unwrap();
+    assert!(before.is_some());
+    host.update(cx, |host, cx| {
+        host.width = px(360.);
+        cx.notify();
+    });
+    draw(cx);
+    let frames = seen.take();
+    assert!(!frames.is_empty());
+    assert!(frames.iter().all(|rows| *rows == before), "{frames:?}");
 }

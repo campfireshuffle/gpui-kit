@@ -838,6 +838,19 @@ fn render_diff(
             state.geometry().clone(),
             props.on_text_hover.clone(),
         ))
+        .child(gpui::canvas(
+            {
+                let state = cx.entity();
+                move |_, _, cx| {
+                    state.update(cx, |state, cx| {
+                        if state.keep_row_height_hint() {
+                            cx.notify();
+                        }
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        ))
         .when(has_rows && !soft_wrap, |this| {
             this.child(
                 ScrollableMask::new(Axis::Horizontal, &horizontal).id("diff-horizontal-wheel"),
@@ -960,9 +973,6 @@ fn render_diff(
                     let state = cx.entity();
                     move |bounds, _, cx| {
                         state.update(cx, |state, cx| {
-                            // Runs after the list's prepaint, which drops
-                            // every row height when its width changes.
-                            let rehinted = state.keep_row_height_hint();
                             // The estimate shapes the widest candidates only;
                             // grow to fit any wider line once it is painted.
                             let painted = if soft_wrap {
@@ -972,7 +982,7 @@ fn render_diff(
                                 code_width(painted, gutter_width, lane_width, rem, mode)
                             };
                             let settled = state.settle_lowered_top(waiting);
-                            if state.record_paint(bounds.size, painted) || rehinted || settled {
+                            if state.record_paint(bounds.size, painted) || settled {
                                 cx.notify();
                             }
                         });

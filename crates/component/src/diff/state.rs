@@ -283,6 +283,8 @@ pub struct DiffState {
     lower_top: bool,
     /// The list width the row-height hint was last applied at.
     hinted_width: Option<Pixels>,
+    /// The rows in view when the list last forgot what it measured.
+    kept_rows: Option<Range<f32>>,
     annotations: HashSet<(Option<DiffLinePosition>, SharedString, ElementId)>,
     window: Option<WindowId>,
     /// Bumped when files or presentation options change, so a preparation
@@ -441,6 +443,7 @@ impl DiffState {
             last_pin: (None, px(0.)),
             lower_top: false,
             hinted_width: None,
+            kept_rows: None,
             annotations: HashSet::new(),
             window: None,
             presentation_generation: 0,
@@ -1109,6 +1112,10 @@ impl DiffState {
     /// The rows inside the viewport, with the parts of a row that the first
     /// and the last one show. `None` before the first layout.
     pub fn visible_rows(&self) -> Option<Range<f32>> {
+        self.measured_rows().or_else(|| self.kept_rows.clone())
+    }
+
+    fn measured_rows(&self) -> Option<Range<f32>> {
         let viewport = self.list.viewport_bounds();
         let place = |ix: usize, y: Pixels| {
             let bounds = self.list.bounds_for_item(ix)?;
@@ -1842,13 +1849,16 @@ impl DiffState {
     /// included, which happens on its first layout too. The patch then
     /// measures only the rows rendered so far, and scrolling stops once the
     /// last of them reaches the bottom of the viewport. Call this after the
-    /// list's prepaint, so the hint is back before the next wheel event.
+    /// list's prepaint and before the scrollbar's, so the hint is back before
+    /// the thumb is sized and before the next wheel event.
     pub(crate) fn keep_row_height_hint(&mut self) -> bool {
         let width = self.list.viewport_bounds().size.width;
         if self.row_height.is_none() || self.hinted_width == Some(width) {
             return false;
         }
         self.hinted_width = Some(width);
+        // The hint replaces the measured heights until the next frame.
+        self.kept_rows = self.measured_rows();
         self.apply_row_height_hint();
         true
     }
