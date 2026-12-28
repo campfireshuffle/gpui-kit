@@ -68,6 +68,20 @@ impl DisplayRow {
     }
 }
 
+/// What one displayed row of a [`DiffState`] shows, from [`DiffState::row`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DiffRow {
+    /// The row's file, as an index into [`DiffState::files`].
+    pub file: usize,
+    /// The line number on the original side. A row with a line on neither side
+    /// is a header, a fold or another heading.
+    pub original: Option<usize>,
+    /// The line number on the modified side.
+    pub modified: Option<usize>,
+    /// Whether the row belongs to a change rather than its context.
+    pub changed: bool,
+}
+
 /// Which part of a collapsed unchanged range a disclosure reveals.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FoldExpansion {
@@ -1062,6 +1076,73 @@ impl DiffState {
             .rev()
             .filter_map(|row| carried(row))
             .find_map(|(file, line_ix)| self.line_position(file, side, line_ix))
+    }
+
+    /// How many rows are displayed: what is collapsed or folded has none.
+    pub fn row_count(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// What the displayed row at `ix` shows.
+    pub fn row(&self, ix: usize) -> Option<DiffRow> {
+        let row = self.rows.get(ix)?;
+        let file = row.file();
+        let (original, modified, changed) = match row {
+            DisplayRow::Code {
+                original,
+                modified,
+                changed,
+                ..
+            } => (*original, *modified, *changed),
+            _ => (None, None, false),
+        };
+        let number =
+            |side, line: Option<usize>| Some(self.files.get(file)?.line_number(side, line?));
+        Some(DiffRow {
+            file,
+            original: number(DiffSide::Original, original),
+            modified: number(DiffSide::Modified, modified),
+            changed,
+        })
+    }
+
+    /// The rows inside the viewport, with the parts of a row that the first
+    /// and the last one show. `None` before the first layout.
+    pub fn visible_rows(&self) -> Option<Range<f32>> {
+        let viewport = self.list.viewport_bounds();
+        let place = |ix: usize, y: Pixels| {
+            let bounds = self.list.bounds_for_item(ix)?;
+            let part = (y - bounds.top()) / bounds.size.height.max(px(1.));
+            Some(ix as f32 + part.clamp(0., 1.))
+        };
+        let top = self.list.logical_scroll_top().item_ix;
+        let start = place(top, viewport.top())?;
+        let last = (top..self.rows.len())
+            .take_while(|ix| {
+                let bounds = self.list.bounds_for_item(*ix);
+                bounds.is_some_and(|bounds| bounds.top() < viewport.bottom())
+            })
+            .last()?;
+        Some(start..place(last, viewport.bottom())?)
+    }
+
+    /// Scrolls the displayed row at `row` to the viewport top, and past the
+    /// part of it after the point. Nothing is expanded, unlike with
+    /// [`scroll_to_line`](Self::scroll_to_line).
+    pub fn scroll_to_row(&mut self, row: f32, cx: &mut Context<Self>) {
+        let row = row.clamp(0., self.rows.len() as f32);
+        let item_ix = row as usize;
+        let height = self
+            .list
+            .bounds_for_item(item_ix)
+            .map(|bounds| bounds.size.height)
+            .or(self.row_height)
+            .unwrap_or_default();
+        self.list.scroll_to(ListOffset {
+            item_ix,
+            offset_in_item: height * row.fract(),
+        });
+        cx.notify();
     }
 
     /// The position of `line_ix` on `side` of the file at `file`.
