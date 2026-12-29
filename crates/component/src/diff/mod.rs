@@ -564,7 +564,8 @@ impl Diff {
         self.on_add_annotation = Some(Rc::new(handler));
         self
     }
-    /// Handles a click on a line's code, outside a text-selection drag.
+    /// Handles a click on a line's code or past its end, outside a
+    /// text-selection drag.
     /// A click that [`Self::on_text_click`] claims does not reach this
     /// handler.
     pub fn on_line_click<F>(mut self, handler: F) -> Self
@@ -2262,7 +2263,8 @@ fn code_line(
             if code.soft_wrap {
                 this.flex_1().min_w_0()
             } else {
-                this.flex_shrink_0()
+                // It fills the row, so a click past the text is on the line too.
+                this.flex_grow_1().flex_shrink_0()
             }
         })
         .when_some(split_offset, |this, offset| this.relative().left(-offset))
