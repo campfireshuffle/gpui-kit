@@ -194,6 +194,7 @@ fn a_claimed_text_click_keeps_the_line_handler_quiet(cx: &mut TestAppContext) {
     // Off the text there is no character to claim: the line still hears it.
     stage.cx.simulate_click(past_end, Modifiers::default());
     assert_eq!(stage.text_clicks.borrow().len(), 1);
+    assert_eq!(*stage.line_clicks.borrow(), [2]);
 }
 
 #[gpui::test]
