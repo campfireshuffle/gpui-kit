@@ -151,7 +151,7 @@ impl DiffLineRange {
 }
 
 /// One supplied source line and its display form.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct SourceLine {
     line_number: usize,
     text: SharedString,
@@ -165,13 +165,13 @@ pub(crate) struct SourceLine {
     content_end: usize,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct DisplayChunk {
     range: Range<usize>,
     text: SharedString,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct DisplayTab {
     source_offset: usize,
     display_offset: usize,
@@ -342,7 +342,7 @@ impl Hunk {
 
 /// One side of a file: its path, unless the side is missing such as
 /// `/dev/null`, and the source fragments the patch supplies.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct FileSide {
     path: Option<SharedString>,
     source: SharedString,
@@ -401,6 +401,7 @@ impl PatchLine {
     }
 }
 
+#[derive(Clone)]
 struct DocumentInner {
     path: SharedString,
     status: DiffFileStatus,
@@ -418,6 +419,8 @@ struct DocumentInner {
     patch_lines: Vec<PatchLine>,
     patch_ixs: [Vec<usize>; 2],
     conflicts: Vec<DiffConflict>,
+    /// How many columns a tab is wide when painted.
+    tab_size: usize,
 }
 
 /// One changed file parsed from a unified or Git diff.
@@ -431,6 +434,28 @@ pub struct DiffFile {
 }
 
 impl DiffFile {
+    /// Expands tabs to multiples of `tab_size` columns when painted, instead of
+    /// four. The source and what is copied keep their tabs.
+    pub fn with_tab_size(mut self, tab_size: usize) -> Self {
+        let inner = Arc::make_mut(&mut self.inner);
+        inner.tab_size = tab_size.max(1);
+        let lines = inner
+            .original
+            .lines
+            .iter_mut()
+            .chain(&mut inner.modified.lines);
+        for line in lines.filter(|line| !line.display_tabs.is_empty()) {
+            (line.display, line.display_tabs, line.chunks) =
+                expand_tabs(&line.text, inner.tab_size);
+        }
+        self
+    }
+
+    /// How many columns a tab is wide when painted.
+    pub fn tab_size(&self) -> usize {
+        self.inner.tab_size
+    }
+
     /// Parses every file in a unified or Git diff, in patch order, without
     /// computing differences. Syntax emphasis is prepared later by
     /// [`super::DiffState`] on a background thread.
@@ -496,6 +521,7 @@ impl DiffFile {
                 patch_lines,
                 patch_ixs,
                 conflicts: Vec::new(),
+                tab_size: DEFAULT_TAB_SIZE,
             }),
             language: None,
         }
@@ -730,21 +756,20 @@ fn patch_order(
     (lines, ixs)
 }
 
-/// Builds the display form of one source line from its range in `source`.
-fn source_line(source: &str, range: Range<usize>, line_number: usize) -> SourceLine {
-    let raw = &source[range.clone()];
-    let content = match raw.strip_suffix('\n') {
-        Some(content) => content.strip_suffix('\r').unwrap_or(content),
-        None => raw,
-    };
-    let text = SharedString::from(content.to_owned());
-    let (display, display_tabs): (SharedString, Vec<DisplayTab>) = if content.contains('\t') {
-        let mut display = String::with_capacity(content.len());
+const DEFAULT_TAB_SIZE: usize = 4;
+
+/// Expands the tabs of a line to the next multiple of `tab_size` columns.
+fn expand_tabs(
+    text: &SharedString,
+    tab_size: usize,
+) -> (SharedString, Vec<DisplayTab>, SmallVec<[DisplayChunk; 1]>) {
+    let (display, display_tabs): (SharedString, Vec<DisplayTab>) = if text.contains('\t') {
+        let mut display = String::with_capacity(text.len());
         let mut display_tabs = Vec::new();
         let mut column = 0;
-        for (ix, ch) in content.char_indices() {
+        for (ix, ch) in text.char_indices() {
             if ch == '\t' {
-                let spaces = 4 - column % 4;
+                let spaces = tab_size - column % tab_size;
                 display_tabs.push(DisplayTab {
                     source_offset: ix,
                     display_offset: display.len(),
@@ -774,6 +799,18 @@ fn source_line(source: &str, range: Range<usize>, line_number: usize) -> SourceL
             DisplayChunk { range, text }
         })
         .collect();
+    (display, display_tabs, chunks)
+}
+
+/// Builds the display form of one source line from its range in `source`.
+fn source_line(source: &str, range: Range<usize>, line_number: usize) -> SourceLine {
+    let raw = &source[range.clone()];
+    let content = match raw.strip_suffix('\n') {
+        Some(content) => content.strip_suffix('\r').unwrap_or(content),
+        None => raw,
+    };
+    let text = SharedString::from(content.to_owned());
+    let (display, display_tabs, chunks) = expand_tabs(&text, DEFAULT_TAB_SIZE);
     SourceLine {
         line_number,
         text,
@@ -1089,6 +1126,17 @@ mod tests {
         assert_eq!(long_line[0].text.as_ptr(), long_line[0].display.as_ptr());
         let long_tab_line = source_lines(&format!("{}\t", "a".repeat(100_000)));
         assert_eq!(long_tab_line[0].display_tabs.len(), 1);
+    }
+
+    #[test]
+    fn tab_size_changes_only_the_display() {
+        let file = DiffFile::unchanged("a.go", "\tif x {\ty\n").with_tab_size(2);
+        let line = &file.lines(DiffSide::Modified)[0];
+        assert_eq!(line.display().as_str(), "  if x {  y");
+        assert_eq!(line.text().as_str(), "\tif x {\ty");
+        assert_eq!(line.display_range(1..3), 2..4);
+        assert_eq!(line.source_offset(2), 1);
+        assert_eq!(file.tab_size(), 2);
     }
 
     #[test]
