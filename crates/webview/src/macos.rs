@@ -36,6 +36,12 @@ pub(crate) fn attach_above_content(webview: &wry::WebView) {
     }
 }
 
+/// Let a pinch magnify the page.
+pub(crate) fn allow_magnification(webview: &wry::WebView) {
+    // SAFETY: runs on the main thread, where the page was made.
+    unsafe { webview.webview().setAllowsMagnification(true) };
+}
+
 /// Place the page at bounds relative to the window's content view, whichever view it is in.
 pub(crate) fn set_bounds(webview: &wry::WebView, bounds: wry::Rect) {
     let page = webview.webview();

@@ -442,6 +442,12 @@ impl WebView {
         macos::snapshot(&self.webview, callback)
     }
 
+    /// Let a pinch on the trackpad magnify the page, as in Safari.
+    #[cfg(target_os = "macos")]
+    pub fn allow_magnification(&self) {
+        macos::allow_magnification(&self.webview);
+    }
+
     /// Zoom the page, where `1.0` is its natural size. The engine scales the page
     /// itself, without the relayout and repaint a CSS `zoom` causes, and keeps the
     /// factor across navigations.
