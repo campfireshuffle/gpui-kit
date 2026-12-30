@@ -815,9 +815,15 @@ fn render_diff(
                 cx,
             )
         });
-    let label = match state.files() {
+    // A file without a name only makes room.
+    let named: Vec<_> = state
+        .files()
+        .iter()
+        .filter(|file| !file.path().as_str().is_empty())
+        .collect();
+    let label = match named[..] {
         [file] => t!("Diff.Viewer", name = file.path().as_str()).to_string(),
-        files => t!("Diff.ViewerFiles", count = files.len()).to_string(),
+        _ => t!("Diff.ViewerFiles", count = named.len()).to_string(),
     };
     let body = div()
         .id("diff-body")
